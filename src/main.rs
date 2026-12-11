@@ -9,5 +9,5 @@ mod shader;
 mod sim;
 
 fn main() {
-    println!("voxel-sand");
+    app::run();
 }
