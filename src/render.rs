@@ -304,8 +304,8 @@ impl Renderer {
 fn default_view_proj(width: u32, height: u32) -> [[f32; 4]; 4] {
     let aspect = width as f32 / height as f32;
     let proj = glam::camera::rh::proj::vulkan::perspective(45.0_f32.to_radians(), aspect, 0.1, 100.0);
-    let center = Vec3::new(1.5, 1.5, 1.5);
-    let eye = center + Vec3::new(8.0, 8.0, 8.0);
+    let center = Vec3::new(32.0, 24.0, 32.0);
+    let eye = center + Vec3::new(80.0, 80.0, 80.0);
     let f = (center - eye).normalize();
     let s = f.cross(Vec3::Y).normalize();
     let u = s.cross(f);
