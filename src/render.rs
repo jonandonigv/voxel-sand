@@ -245,6 +245,7 @@ impl Renderer {
     pub fn set_camera(&mut self, camera: &Camera) {
         self.camera = *camera;
         let view_proj = camera.build_view_projection_matrix();
+
         self.queue
             .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[view_proj.to_cols_array_2d()]));
     }

@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>voxel-sand — Design Summary</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 900px; margin: 2rem auto; padding: 0 1rem; line-height: 1.6; color: #222; }
+  h1 { border-bottom: 2px solid #333; padding-bottom: .5rem; }
+  h2 { margin-top: 2rem; color: #444; }
+  code { background: #f4f4f4; padding: .15rem .35rem; border-radius: 4px; font-size: .9em; }
+  pre { background: #f4f4f4; padding: 1rem; border-radius: 8px; overflow-x: auto; }
+  ul { margin: .5rem 0; }
+  .decision { background: #f9f9ff; border-left: 4px solid #5b6cff; padding: .75rem 1rem; margin: 1rem 0; border-radius: 4px; }
+  .adr { background: #fff7e6; border-left: 4px solid #d98200; padding: .75rem 1rem; margin: 1rem 0; border-radius: 4px; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; }
+  th, td { border: 1px solid #ddd; padding: .5rem; text-align: left; }
+  th { background: #f0f0f0; }
+</style>
+</head>
+<body>
+<h1>voxel-sand — Design Summary</h1>
+<p>A 3D falling-sand voxel simulation in Rust (wgpu). This page summarizes the decisions made during design and grilling.</p>
+
+<h2>Project idea</h2>
+<div class="decision">
+<strong>Chosen:</strong> Option F — 3D cellular automata / falling-sand simulation in voxels.<br>
+<strong>Why:</strong> visual, fun, and blog-worthy; teaches Rust graphics + systems without an enormous scope. v1 is "falling sand only" (sand + stone + air); fluids, reactions, and greedy meshing are deferred.
+</div>
+
+<h2>Core decisions</h2>
+<table>
+<tr><th>Area</th><th>Decision</th></tr>
+<tr><td>Grid</td><td>Dense 64×64×64 array of <code>Material { Air, Sand, Stone }</code></td></tr>
+<tr><td>Simulation</td><td>Falling sand only; fixed 30 Hz tick; box with walls+floor, open top</td></tr>
+<tr><td>Spawn</td><td>Mouse (left=sand, right=stone), drag to paint; keys switch material</td></tr>
+<tr><td>Rendering</td><td>wgpu; instanced cubes; orbit camera; simple diffuse lighting</td></tr>
+<tr><td>Dependencies</td><td>wgpu, winit, glam, bytemuck, pollster</td></tr>
+<tr><td>Performance target</td><td>60 FPS render with 64³; sim at 30 Hz</td></tr>
+</table>
+
+<h2>Rendering backend</h2>
+<div class="adr">
+<strong>ADR-0001:</strong> Use wgpu over SDL2 software, OpenGL, and Bevy. wgpu is modern, safe, cross-platform (Metal/Vulkan/DX12/WebGPU), Rust-native, and leaves a path to GPU compute later. OpenGL would be familiar but older; SDL2 software is too slow for dense voxels; Bevy hides the low-level graphics this project exists to learn.
+</div>
+
+<h2>Voxel representation</h2>
+<div class="adr">
+<strong>ADR-0002:</strong> Render voxels as instanced cubes (one cube mesh + instance buffer rebuilt on dirty ticks). Simple, correct, fast enough for tens of thousands of voxels. Greedy meshing deferred (complexity for benefit only at larger scales); point sprites rejected (reads as point cloud).
+</div>
+
+<h2>Simulation rules (v1)</h2>
+<ul>
+<li>Gravity is -Y.</li>
+<li>Iterate voxels bottom-up each tick.</li>
+<li>For each Sand voxel: (1) if below is Air → move down; (2) else try 4 down-diagonals → move into first Air; (3) else stay (granular pile).</li>
+<li>Update is in-place with a <code>moved</code> flag per voxel.</li>
+<li>Stone and Air are never moved; out-of-bounds moves are skipped.</li>
+<li>Open top: spawn ignored when top layer is full.</li>
+</ul>
+
+<h2>Architecture &amp; modules</h2>
+<p>Single crate with modules: <code>main</code>, <code>app</code>, <code>sim</code>, <code>render</code>, <code>mesh</code>, <code>buffer</code>, <code>shader</code>, <code>camera</code>, <code>input</code>, <code>raycast</code>.</p>
+<p><strong>Data flow:</strong> input → spawn writes to Grid → 30 Hz tick mutates Grid and sets dirty → renderer rebuilds instance buffer if dirty → render frame with camera matrices.</p>
+
+<h2>Camera &amp; rendering pipeline</h2>
+<ul>
+<li>Windowing via winit; graphics via wgpu (Metal on macOS).</li>
+<li>Shaders in WGSL; cube mesh has position + normal.</li>
+<li>Instance buffer: position (vec3) + color (vec4 f32), rebuilt on sim tick.</li>
+<li>Camera: perspective, orbit controls (drag to orbit, scroll to zoom), view-proj in uniform buffer.</li>
+<li>Lighting: simple diffuse (directional + ambient); clear color dark gray; depth buffer enabled.</li>
+</ul>
+
+<h2>Performance &amp; limits</h2>
+<ul>
+<li>Target 60 FPS render with 64³; sim at 30 Hz.</li>
+<li>Grid memory ~524 KB (Material + moved flags).</li>
+<li>Instance buffer up to ~7.3 MB; rebuild cost ~210 MB/s at 30 Hz (acceptable; reuse preallocated buffers).</li>
+<li>Sim cost ~7.8M cell-visits/sec — trivial for one CPU thread.</li>
+<li>Scaling: 128³ next step; 256³ out of scope for v1.</li>
+<li>Mouse picking via voxel DDA (≤64 steps).</li>
+</ul>
+
+<h2>Domain glossary (key terms)</h2>
+<ul>
+<li><strong>Voxel</strong>: a single cubic cell in the grid, holding one Material.</li>
+<li><strong>Material</strong>: Air, Sand, or Stone.</li>
+<li><strong>Grid</strong>: the dense 64³ array.</li>
+<li><strong>Instance</strong>: one GPU draw instance for a visible (non-Air) voxel.</li>
+<li><strong>Sim tick</strong>: one fixed 30 Hz simulation step.</li>
+<li><strong>Render frame</strong>: one 60 Hz draw.</li>
+<li><strong>World space</strong>: rendered coordinates, grid centered at origin.</li>
+<li><strong>Grid space</strong>: integer (x,y,z) indices 0..64.</li>
+</ul>
+
+<h2>Testing seams</h2>
+<ul>
+<li><code>sim::tick</code> — pure function over Grid, no GPU.</li>
+<li>Raycast DDA — pure function of ray + grid.</li>
+<li>Rendering, camera matrices, input state not unit-tested in v1 (smoke-tested).</li>
+</ul>
+
+<h2>Out of scope (v1)</h2>
+<ul>
+<li>Water/fluids, reactions (fire/smoke/gas).</li>
+<li>Greedy meshing, LOD.</li>
+<li>GPU compute simulation.</li>
+<li>Larger grids / chunking.</li>
+<li>Web/WASM targets.</li>
+</ul>
+
+<p style="margin-top:2rem;color:#888;font-size:.85rem;">Generated from the voxel-sand design session.</p>
+</body>
+</html>

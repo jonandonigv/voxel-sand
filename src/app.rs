@@ -35,6 +35,7 @@ impl Default for App {
         let mut camera = Camera::default();
         camera.target = Vec3::new(32.0, 32.0, 32.0);
         camera.eye = camera.target + Vec3::new(80.0, 80.0, 80.0);
+        camera.zfar = 500.0;
         camera.aspect = 16.0 / 9.0;
         Self {
             renderer: None,
