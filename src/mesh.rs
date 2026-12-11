@@ -1,0 +1,1 @@
+// Cube mesh (stub).
