@@ -176,6 +176,79 @@ impl IndexMut<[usize; 3]> for Grid {
     }
 }
 
+
+/// Run one simulation tick on `grid`, applying falling-sand rules.
+///
+/// Returns `true` if any voxel moved during the tick.
+pub fn tick(grid: &mut Grid) -> bool {
+    grid.moved.fill(false);
+    let mut changed = false;
+
+    for y in 0..GRID_SIZE {
+        for z in 0..GRID_SIZE {
+            for x in 0..GRID_SIZE {
+                if grid.get(x, y, z) != Material::Sand {
+                    continue;
+                }
+                let idx = Grid::index(x, y, z);
+                if grid.moved[idx] {
+                    continue;
+                }
+
+                // 1. Straight down.
+                if y > 0 {
+                    let ny = y - 1;
+                    let below_idx = Grid::index(x, ny, z);
+                    if grid.cells[below_idx] == Material::Air && !grid.moved[below_idx] {
+                        grid.cells[idx] = Material::Air;
+                        grid.cells[below_idx] = Material::Sand;
+                        grid.moved[below_idx] = true;
+                        changed = true;
+                        continue;
+                    }
+
+                    // 2. Down-diagonals (N, S, E, W).
+                    let diagonals: [(isize, isize); 4] = [
+                        (0, -1), // North
+                        (0, 1),  // South
+                        (1, 0),  // East
+                        (-1, 0), // West
+                    ];
+                    for (dx, dz) in diagonals {
+                        let nx = x as isize + dx;
+                        let nz = z as isize + dz;
+                        if nx < 0 || nz < 0 {
+                            continue;
+                        }
+                        let nx = nx as usize;
+                        let nz = nz as usize;
+                        if !Grid::in_bounds(nx, ny, nz) {
+                            continue;
+                        }
+                        let diag_idx = Grid::index(nx, ny, nz);
+                        if grid.cells[diag_idx] == Material::Air && !grid.moved[diag_idx] {
+                            grid.cells[idx] = Material::Air;
+                            grid.cells[diag_idx] = Material::Sand;
+                            grid.moved[diag_idx] = true;
+                            changed = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    changed
+}
+
+impl Grid {
+    /// Convenience wrapper around [`tick`].
+    pub fn tick(&mut self) -> bool {
+        tick(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +314,77 @@ mod tests {
         grid.clear();
         assert_eq!(grid.get(0, 0, 0), Material::Air);
         assert!(!grid.moved[0]);
+    }
+
+    #[test]
+    fn sand_falls_down_into_air() {
+        let mut grid = Grid::new();
+        grid.set(1, 1, 1, Material::Sand);
+        let changed = tick(&mut grid);
+        assert!(changed);
+        assert_eq!(grid.get(1, 1, 1), Material::Air);
+        assert_eq!(grid.get(1, 0, 1), Material::Sand);
+    }
+
+    #[test]
+    fn sand_stays_at_floor() {
+        let mut grid = Grid::new();
+        grid.set(1, 0, 1, Material::Sand);
+        let changed = tick(&mut grid);
+        assert!(!changed);
+        assert_eq!(grid.get(1, 0, 1), Material::Sand);
+    }
+
+    #[test]
+    fn sand_slides_down_diagonal_when_blocked() {
+        let mut grid = Grid::new();
+        // block below
+        grid.set(1, 0, 1, Material::Stone);
+        grid.set(1, 1, 1, Material::Sand);
+        // air to the east diagonal
+        let changed = tick(&mut grid);
+        assert!(changed);
+        assert_eq!(grid.get(1, 1, 1), Material::Air);
+        // sand moved to one of the down-diagonals
+        let moved = (0..GRID_SIZE).any(|x| {
+            (0..GRID_SIZE).any(|z| grid.get(x, 0, z) == Material::Sand && !(x == 1 && z == 1))
+        });
+        assert!(moved);
+    }
+
+    #[test]
+    fn sand_stays_when_no_move_possible() {
+        let mut grid = Grid::new();
+        grid.set(1, 1, 1, Material::Sand);
+        // surround below and all down-diagonals with stone
+        grid.set(1, 0, 1, Material::Stone);
+        for (dx, dz) in [(0isize, -1isize), (0, 1), (1, 0), (-1, 0)] {
+            let x = (1 as isize + dx) as usize;
+            let z = (1 as isize + dz) as usize;
+            grid.set(x, 0, z, Material::Stone);
+        }
+        let changed = tick(&mut grid);
+        assert!(!changed);
+        assert_eq!(grid.get(1, 1, 1), Material::Sand);
+    }
+
+    #[test]
+    fn stone_and_air_never_moved() {
+        let mut grid = Grid::new();
+        grid.set(2, 2, 2, Material::Stone);
+        grid.set(3, 3, 3, Material::Air);
+        let before_stone = grid.get(2, 2, 2);
+        let before_air = grid.get(3, 3, 3);
+        tick(&mut grid);
+        assert_eq!(grid.get(2, 2, 2), before_stone);
+        assert_eq!(grid.get(3, 3, 3), before_air);
+    }
+
+    #[test]
+    fn grid_tick_method_works() {
+        let mut grid = Grid::new();
+        grid.set(0, 1, 0, Material::Sand);
+        assert!(grid.tick());
+        assert_eq!(grid.get(0, 0, 0), Material::Sand);
     }
 }
