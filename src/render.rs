@@ -240,6 +240,23 @@ impl Renderer {
         self.instances = instances;
     }
 
+    pub fn screen_to_world_ray(&self, px: f64, py: f64) -> (glam::Vec3, glam::Vec3) {
+        let width = self.config.width.max(1) as f32;
+        let height = self.config.height.max(1) as f32;
+        let vp = default_view_proj(self.config.width.max(1), self.config.height.max(1));
+        let m = glam::Mat4::from_cols_array_2d(&vp);
+        let inv = m.inverse();
+        let ndc_x = (2.0 * px as f32 / width) - 1.0;
+        let ndc_y = 1.0 - (2.0 * py as f32 / height);
+        let near = inv * glam::Vec4::new(ndc_x, ndc_y, 0.0, 1.0);
+        let far = inv * glam::Vec4::new(ndc_x, ndc_y, 1.0, 1.0);
+        let near = near / near.w;
+        let far = far / far.w;
+        let origin = near.truncate();
+        let dir = (far - near).truncate();
+        (origin, dir)
+    }
+
     pub fn instance_count(&self) -> u32 {
         self.instances.len() as u32
     }
