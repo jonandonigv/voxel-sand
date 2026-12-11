@@ -49,7 +49,7 @@ impl Camera {
 
     /// Perspective projection matrix.
     pub fn projection_matrix(&self) -> Mat4 {
-        glam::camera::rh::proj::vulkan::perspective(self.fovy, self.aspect, self.znear, self.zfar)
+        glam::camera::rh::proj::directx::perspective(self.fovy, self.aspect, self.znear, self.zfar)
     }
 
     /// Alias for [`projection_matrix`].
