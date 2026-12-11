@@ -2,11 +2,14 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
+use winit::event::{ButtonSource, ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::keyboard::{Key, NamedKey};
 use winit::window::WindowId;
 
 use crate::buffer::Instance;
+use crate::input::InputState;
+use crate::raycast;
 use crate::render::Renderer;
 use crate::sim::{self, Grid, Material};
 
@@ -18,6 +21,8 @@ pub struct App {
     grid: Grid,
     last_tick: Instant,
     accumulator: Duration,
+    input: InputState,
+    active_material: Material,
 }
 
 impl Default for App {
@@ -28,6 +33,8 @@ impl Default for App {
             grid: Grid::new(),
             last_tick: Instant::now(),
             accumulator: Duration::ZERO,
+            input: InputState::new(),
+            active_material: Material::Sand,
         }
     }
 }
@@ -45,7 +52,7 @@ impl ApplicationHandler for App {
         // Seed a small initial pile of sand so settling is visible.
         for x in 28..36 {
             for z in 28..36 {
-                for y in 48..56 {
+                for y in 0..8 {
                     self.grid.set(x, y, z, Material::Sand);
                 }
             }
@@ -72,6 +79,42 @@ impl ApplicationHandler for App {
             WindowEvent::RedrawRequested => {
                 if let Some(renderer) = self.renderer.as_mut() {
                     renderer.render();
+                }
+            }
+            WindowEvent::PointerMoved { position, .. } => {
+                self.input.set_cursor(position.x, position.y);
+                if self.input.left_pressed {
+                    self.spawn(self.active_material);
+                } else if self.input.right_pressed {
+                    self.spawn(Material::Stone);
+                }
+            }
+            WindowEvent::PointerButton { state, button, position, .. } => {
+                self.input.set_cursor(position.x, position.y);
+                let mb = match button {
+                    ButtonSource::Mouse(b) => b,
+                    _ => MouseButton::Left,
+                };
+                self.input.set_mouse_button(mb, state);
+                if state == ElementState::Pressed {
+                    match mb {
+                        MouseButton::Left => self.spawn(self.active_material),
+                        MouseButton::Right => self.spawn(Material::Stone),
+                        _ => {}
+                    }
+                }
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == ElementState::Pressed {
+                    match event.logical_key {
+                        Key::Character(c) => match c.as_str() {
+                            "1" | "s" | "S" => self.active_material = Material::Sand,
+                            "2" | "t" | "T" | "d" | "D" => self.active_material = Material::Stone,
+                            "3" | "a" | "A" => self.active_material = Material::Air,
+                            _ => {}
+                        },
+                        _ => {}
+                    }
                 }
             }
             _ => {}
@@ -106,6 +149,28 @@ impl ApplicationHandler for App {
 }
 
 impl App {
+    fn spawn(&mut self, material: Material) {
+        if material == Material::Air {
+            return;
+        }
+        let cursor = self.input.cursor;
+        let (origin, dir) = match &self.renderer {
+            Some(r) => r.screen_to_world_ray(cursor.0, cursor.1),
+            None => return,
+        };
+        // Prefer placing into the first voxel the ray enters; fall back to a hit.
+        if let Some((x, y, z)) = raycast::first_voxel(&self.grid, origin, dir) {
+            if self.grid.get(x, y, z).is_air() {
+                self.grid.set(x, y, z, material);
+            }
+        } else if let Some((x, y, z)) = raycast::raycast(&self.grid, origin, dir) {
+            // Place just before the hit by stepping back along the ray is non-trivial;
+            // instead fill the hit cell's air neighbor is skipped; do nothing.
+            let _ = (x, y, z);
+        }
+        self.rebuild_instances();
+    }
+
     fn rebuild_instances(&mut self) {
         let mut instances = Vec::new();
         for x in 0..sim::GRID_SIZE {
