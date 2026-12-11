@@ -119,12 +119,12 @@ fn traverse(grid: &Grid, origin: Vec3, dir: Vec3, solid_only: bool) -> Option<(u
 
     let mut voxel = [p.x.floor() as isize, p.y.floor() as isize, p.z.floor() as isize];
 
-    // Check the starting voxel.
-    if in_bounds_i(voxel[0], voxel[1], voxel[2]) {
+    // Check the starting voxel. In solid-only mode we never report the
+    // voxel the ray starts inside, so a ray originating within a solid
+    // does not immediately "hit" itself.
+    if in_bounds_i(voxel[0], voxel[1], voxel[2]) && !solid_only {
         let (x, y, z) = (voxel[0] as usize, voxel[1] as usize, voxel[2] as usize);
-        if !solid_only || !grid.get(x, y, z).is_air() {
-            return Some((x, y, z));
-        }
+        return Some((x, y, z));
     }
 
     let step = [sign(dir.x), sign(dir.y), sign(dir.z)];
@@ -182,6 +182,73 @@ fn traverse(grid: &Grid, origin: Vec3, dir: Vec3, solid_only: bool) -> Option<(u
     }
 
     None
+}
+
+/// Return the last Air voxel along the ray before a solid hit or before the
+/// ray exits the grid (top surface). Used for spawn placement.
+pub fn last_empty(grid: &Grid, origin: Vec3, direction: Vec3) -> Option<(usize, usize, usize)> {
+    if !direction.x.is_finite() || !direction.y.is_finite() || !direction.z.is_finite() {
+        return None;
+    }
+    if direction.length_squared() < 1e-20 {
+        return None;
+    }
+    let (t_enter, t_exit) = clip(origin, direction)?;
+    if t_exit < 0.0 {
+        return None;
+    }
+    let t_start = t_enter.max(0.0) + 1e-4;
+    let mut p = origin + direction * t_start;
+    for i in 0..3 {
+        if p[i] < 0.0 { p[i] = 0.0; }
+        if p[i] > SIZE - 1e-4 { p[i] = SIZE - 1e-4; }
+    }
+    let mut voxel = [p.x.floor() as isize, p.y.floor() as isize, p.z.floor() as isize];
+    let mut last_air: Option<(usize, usize, usize)> = None;
+
+    if in_bounds_i(voxel[0], voxel[1], voxel[2]) {
+        let (x, y, z) = (voxel[0] as usize, voxel[1] as usize, voxel[2] as usize);
+        if grid.get(x, y, z).is_air() {
+            last_air = Some((x, y, z));
+        } else {
+            return last_air;
+        }
+    }
+
+    let step = [sign(direction.x), sign(direction.y), sign(direction.z)];
+    if step[0] == 0 && step[1] == 0 && step[2] == 0 {
+        return last_air;
+    }
+    let t_delta = [
+        if direction.x.abs() < 1e-8 { f32::INFINITY } else { 1.0 / direction.x.abs() },
+        if direction.y.abs() < 1e-8 { f32::INFINITY } else { 1.0 / direction.y.abs() },
+        if direction.z.abs() < 1e-8 { f32::INFINITY } else { 1.0 / direction.z.abs() },
+    ];
+    let mut t_max = [0.0_f32; 3];
+    for i in 0..3 {
+        if direction[i].abs() < 1e-8 {
+            t_max[i] = f32::INFINITY;
+        } else {
+            let boundary = if step[i] > 0 { (voxel[i] + 1) as f32 } else { voxel[i] as f32 };
+            t_max[i] = (boundary - p[i]).abs() * t_delta[i];
+        }
+    }
+    let max_steps = GRID_SIZE * 3 + 8;
+    for _ in 0..max_steps {
+        let axis = argmin3(t_max[0], t_max[1], t_max[2]);
+        voxel[axis] += step[axis];
+        t_max[axis] += t_delta[axis];
+        if !in_bounds_i(voxel[0], voxel[1], voxel[2]) {
+            break;
+        }
+        let (x, y, z) = (voxel[0] as usize, voxel[1] as usize, voxel[2] as usize);
+        if grid.get(x, y, z).is_air() {
+            last_air = Some((x, y, z));
+        } else {
+            return last_air;
+        }
+    }
+    last_air
 }
 
 /// Raycast a ray through the grid, returning the first non-Air voxel hit, or

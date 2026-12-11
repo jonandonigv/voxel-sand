@@ -5,11 +5,9 @@ use winit::event::{ElementState, MouseButton};
 /// Tracks pressed mouse buttons and cursor position.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InputState {
-    /// Whether the left mouse button is currently pressed.
     pub left_pressed: bool,
-    /// Whether the right mouse button is currently pressed.
     pub right_pressed: bool,
-    /// Last known cursor position in window pixels.
+    pub middle_pressed: bool,
     pub cursor: (f64, f64),
 }
 
@@ -30,6 +28,7 @@ impl InputState {
         match button {
             MouseButton::Left => self.left_pressed = pressed,
             MouseButton::Right => self.right_pressed = pressed,
+            MouseButton::Middle => self.middle_pressed = pressed,
             _ => {}
         }
     }

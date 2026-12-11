@@ -88,6 +88,36 @@ impl Camera {
     }
 }
 
+impl Camera {
+    fn spherical(&self) -> (f32, f32, f32) {
+        let offset = self.eye - self.target;
+        let radius = offset.length().max(1e-6);
+        let yaw = offset.z.atan2(offset.x);
+        let pitch = (offset.y / radius).clamp(-1.0, 1.0).asin();
+        (radius, yaw, pitch)
+    }
+    pub fn drag(&mut self, dx: f32, dy: f32) {
+        let (radius, yaw, pitch) = self.spherical();
+        let new_pitch = (pitch - dy * 0.005).clamp(-1.54, 1.54);
+        let new_yaw = yaw - dx * 0.005;
+        self.eye = self.target + Vec3::new(
+            radius * new_pitch.cos() * new_yaw.cos(),
+            radius * new_pitch.sin(),
+            radius * new_pitch.cos() * new_yaw.sin(),
+        );
+        self.up = Vec3::Y;
+    }
+    pub fn scroll(&mut self, delta: f32) {
+        let (radius, yaw, pitch) = self.spherical();
+        let new_radius = (radius - delta).max(0.1);
+        self.eye = self.target + Vec3::new(
+            new_radius * pitch.cos() * yaw.cos(),
+            new_radius * pitch.sin(),
+            new_radius * pitch.cos() * yaw.sin(),
+        );
+    }
+}
+
 impl Default for Camera {
     fn default() -> Self {
         Self {

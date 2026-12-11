@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3, Vec4};
+use crate::camera::Camera;
 use wgpu::util::DeviceExt;
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
@@ -33,7 +34,8 @@ pub struct Renderer {
     index_count: u32,
     instance_buffer: Buffer,
     instance_capacity: usize,
-    instances: Vec<Instance>,
+    instance_count: usize,
+    camera: Camera,
     depth_texture: Texture,
     depth_view: TextureView,
 }
@@ -61,6 +63,8 @@ impl Renderer {
         config.present_mode = wgpu::PresentMode::Fifo;
         surface.configure(&device, &config);
 
+        let camera = Camera::default();
+
         // Shader module.
         let shader_module = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("voxel-shader"),
@@ -68,10 +72,10 @@ impl Renderer {
         });
 
         // Uniform buffer (view-proj).
-        let view_proj = default_view_proj(width, height);
+        let view_proj = camera.build_view_projection_matrix();
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("uniform-buffer"),
-            contents: bytemuck::cast_slice(&[view_proj]),
+            contents: bytemuck::cast_slice(&[view_proj.to_cols_array_2d()]),
             usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
         });
 
@@ -198,7 +202,8 @@ impl Renderer {
             index_count,
             instance_buffer,
             instance_capacity,
-            instances,
+            instance_count: instances.len(),
+            camera,
             depth_texture,
             depth_view,
         }
@@ -219,31 +224,35 @@ impl Renderer {
         self.depth_texture = dt;
         self.depth_view = dv;
 
-        // Update uniform.
-        let view_proj = default_view_proj(width, height);
+        self.camera.aspect = width as f32 / height as f32;
+        let view_proj = self.camera.build_view_projection_matrix();
         self.queue
-            .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[view_proj]));
+            .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[view_proj.to_cols_array_2d()]));
     }
 
-    pub fn set_instances(&mut self, instances: Vec<Instance>) {
+    pub fn set_instances(&mut self, instances: &[Instance]) {
         if instances.len() > self.instance_capacity {
             self.instance_capacity = instances.len().max(1);
             self.instance_buffer = buffer::empty_instance_buffer(&self.device, self.instance_capacity);
-            if !instances.is_empty() {
-                self.queue
-                    .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
-            }
-        } else if !instances.is_empty() {
-            self.queue
-                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
         }
-        self.instances = instances;
+        if !instances.is_empty() {
+            self.queue
+                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(instances));
+        }
+        self.instance_count = instances.len();
+    }
+
+    pub fn set_camera(&mut self, camera: &Camera) {
+        self.camera = *camera;
+        let view_proj = camera.build_view_projection_matrix();
+        self.queue
+            .write_buffer(&self.uniform_buffer, 0, bytemuck::cast_slice(&[view_proj.to_cols_array_2d()]));
     }
 
     pub fn screen_to_world_ray(&self, px: f64, py: f64) -> (glam::Vec3, glam::Vec3) {
         let width = self.config.width.max(1) as f32;
         let height = self.config.height.max(1) as f32;
-        let vp = default_view_proj(self.config.width.max(1), self.config.height.max(1));
+        let vp = self.camera.build_view_projection_matrix().to_cols_array_2d();
         let m = glam::Mat4::from_cols_array_2d(&vp);
         let inv = m.inverse();
         let ndc_x = (2.0 * px as f32 / width) - 1.0;
@@ -258,7 +267,7 @@ impl Renderer {
     }
 
     pub fn instance_count(&self) -> u32 {
-        self.instances.len() as u32
+        self.instance_count as u32
     }
 
     pub fn render(&mut self) {
