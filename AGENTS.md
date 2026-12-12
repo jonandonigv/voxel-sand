@@ -1,6 +1,6 @@
 # voxel-sand
 
-3D falling-sand voxel simulation in Rust (wgpu). See `docs/research/design.md` for the design, `GLOSSARY.md` for vocabulary, and `docs/adr/` for decisions.
+3D falling-sand voxel simulation in Rust (wgpu). See `docs/research/design.md` for the design, `GLOSSARY.md` for vocabulary, `CODING_STANDARDS.md` for review-enforced standards, and `docs/adr/` for decisions.
 
 ## Agent skills
 
